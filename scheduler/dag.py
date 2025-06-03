@@ -16,6 +16,7 @@
 - v1.0 (2024-07-11): 初始版本
 - v1.1 (2024-08-01): 添加任务重试功能支持和工作流成功告警
 - v1.2 (2024-08-03): 添加回溯日期显示在告警中
+- v1.3 (2024-12-19): 添加并行执行支持，优化任务执行性能
 """
 
 import copy
@@ -23,6 +24,7 @@ import logging
 import time
 from collections import defaultdict, deque
 from typing import Dict, List, Set, Any, Optional, Union, Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .task import Task
 from .params import ParamManager
@@ -38,16 +40,18 @@ logger = logging.getLogger("dag")
 class DAG:
     """DAG引擎，管理任务依赖关系及执行顺序"""
     
-    def __init__(self, name: str, description: str = ""):
+    def __init__(self, name: str, description: str = "", max_parallel_tasks: int = 3):
         """
         初始化DAG对象
         
         Args:
             name: DAG名称
             description: DAG描述
+            max_parallel_tasks: 最大并行任务数，默认为3
         """
         self.name = name
         self.description = description
+        self.max_parallel_tasks = max_parallel_tasks
         self.tasks: Dict[str, Task] = {}  # 存储任务的字典，键为任务ID
         self.dependencies: Dict[str, Set[str]] = defaultdict(set)  # 存储任务依赖，键为任务ID，值为其依赖的任务集合
         self.reverse_dependencies: Dict[str, Set[str]] = defaultdict(set)  # 反向依赖，键为任务ID，值为依赖于它的任务集合
@@ -255,35 +259,59 @@ class DAG:
         
         # 执行筛选后的任务
         results = {}
+        
+        def execute_single_task(task_id: str) -> tuple[str, Any]:
+            """执行单个任务的内部函数"""
+            task = self.tasks[task_id]
+            # 获取所有上游任务结果传递给当前任务
+            upstream_results = {up_id: results[up_id] for up_id in self.dependencies.get(task_id, set()) if up_id in results}
+            
+            # 替换任务中的参数
+            task.resolve_params(self.param_manager)
+            
+            # 执行任务（使用重试机制）
+            logger.info(f"开始执行任务: {task_id}")
+            start_time = time.time()
+            try:
+                task_result = task.execute_with_retry(upstream_results)
+                duration = time.time() - start_time
+                logger.info(f"任务 {task_id} 执行成功，耗时 {duration:.2f} 秒")
+                return task_id, task_result
+            except Exception as e:
+                duration = time.time() - start_time
+                logger.error(f"任务 {task_id} 执行失败，耗时 {duration:.2f} 秒: {str(e)}")
+                raise
+        
+        # 按层级并行执行任务
         for level in task_levels:
             level_tasks = [task_id for task_id in level if task_id in tasks_to_execute]
             
             if not level_tasks:
                 continue
                 
-            logger.info(f"执行任务级别: {level_tasks}")
+            logger.info(f"执行任务级别: {level_tasks} (并行度: {min(len(level_tasks), self.max_parallel_tasks)})")
             
-            # 这里可以实现并行执行逻辑，目前是顺序执行
-            for task_id in level_tasks:
-                task = self.tasks[task_id]
-                # 获取所有上游任务结果传递给当前任务
-                upstream_results = {up_id: results[up_id] for up_id in self.dependencies.get(task_id, set()) if up_id in results}
-                
-                # 替换任务中的参数
-                task.resolve_params(self.param_manager)
-                
-                # 执行任务（使用重试机制）
-                logger.info(f"开始执行任务: {task_id}")
-                start_time = time.time()
-                try:
-                    task_result = task.execute_with_retry(upstream_results)
-                    results[task_id] = task_result
-                    duration = time.time() - start_time
-                    logger.info(f"任务 {task_id} 执行成功，耗时 {duration:.2f} 秒")
-                except Exception as e:
-                    duration = time.time() - start_time
-                    logger.error(f"任务 {task_id} 执行失败，耗时 {duration:.2f} 秒: {str(e)}")
-                    raise
+            # 使用线程池并行执行同一层级的任务
+            if len(level_tasks) == 1:
+                # 如果只有一个任务，直接执行
+                task_id = level_tasks[0]
+                task_id, task_result = execute_single_task(task_id)
+                results[task_id] = task_result
+            else:
+                # 多个任务时使用线程池并行执行
+                with ThreadPoolExecutor(max_workers=min(len(level_tasks), self.max_parallel_tasks)) as executor:
+                    # 提交所有任务
+                    future_to_task = {executor.submit(execute_single_task, task_id): task_id for task_id in level_tasks}
+                    
+                    # 收集结果
+                    for future in as_completed(future_to_task):
+                        task_id = future_to_task[future]
+                        try:
+                            task_id, task_result = future.result()
+                            results[task_id] = task_result
+                        except Exception as e:
+                            logger.error(f"任务 {task_id} 并行执行失败: {str(e)}")
+                            raise
                 
         return results
     
@@ -371,20 +399,22 @@ class DAG:
 class Workflow:
     """工作流类，包装DAG并提供更多扩展功能"""
     
-    def __init__(self, name: str, description: str = ""):
+    def __init__(self, name: str, description: str = "", max_parallel_tasks: int = 3):
         """
         初始化工作流
         
         Args:
             name: 工作流名称
             description: 工作流描述
+            max_parallel_tasks: 最大并行任务数，默认为3
         """
         self.name = name
         self.description = description
-        self.dag = DAG(name, description)
+        self.dag = DAG(name, description, max_parallel_tasks)
         self.execution_history = []
         self.fail_fast = True  # 默认失败即终止整个工作流
         self.send_alert_on_failure = False  # 默认不发送告警
+        self.max_parallel_tasks = max_parallel_tasks
         
     def add_task(self, task: Task) -> 'Workflow':
         """
@@ -479,7 +509,7 @@ class Workflow:
             执行结果字典
         """
         start_time = time.time()
-        logger.info(f"开始执行工作流: {self.name}")
+        logger.info(f"开始执行工作流: {self.name} (最大并行度: {self.max_parallel_tasks})")
         if backfill_date:
             logger.info(f"回溯日期: {backfill_date}")
         
@@ -535,41 +565,74 @@ class Workflow:
             
             # 执行筛选后的任务
             results = {}
+            
+            def execute_single_task(task_id: str) -> tuple[str, Any]:
+                """执行单个任务的内部函数"""
+                task = self.dag.tasks[task_id]
+                # 获取所有上游任务结果传递给当前任务
+                upstream_results = {up_id: results[up_id] for up_id in self.dag.dependencies.get(task_id, set()) if up_id in results}
+                
+                # 替换任务中的参数
+                task.resolve_params(self.dag.param_manager)
+                
+                # 执行任务（使用重试机制）
+                logger.info(f"开始执行任务: {task_id}")
+                task_start_time = time.time()
+                try:
+                    task_result = task.execute_with_retry(upstream_results)
+                    duration = time.time() - task_start_time
+                    logger.info(f"任务 {task_id} 执行成功，耗时 {duration:.2f} 秒")
+                    return task_id, task_result
+                except Exception as e:
+                    duration = time.time() - task_start_time
+                    logger.error(f"任务 {task_id} 执行失败，耗时 {duration:.2f} 秒: {str(e)}")
+                    raise
+            
+            # 按层级并行执行任务
             for level in task_levels:
                 level_tasks = [task_id for task_id in level if task_id in tasks_to_execute]
                 
                 if not level_tasks:
                     continue
                     
-                logger.info(f"执行任务级别: {level_tasks}")
+                logger.info(f"执行任务级别: {level_tasks} (并行度: {min(len(level_tasks), self.max_parallel_tasks)})")
                 
-                # 这里可以实现并行执行逻辑，目前是顺序执行
-                for task_id in level_tasks:
-                    task = self.dag.tasks[task_id]
-                    # 获取所有上游任务结果传递给当前任务
-                    upstream_results = {up_id: results[up_id] for up_id in self.dag.dependencies.get(task_id, set()) if up_id in results}
-                    
-                    # 替换任务中的参数
-                    task.resolve_params(self.dag.param_manager)
-                    
-                    # 执行任务（使用重试机制）
-                    logger.info(f"开始执行任务: {task_id}")
-                    task_start_time = time.time()
+                # 使用线程池并行执行同一层级的任务
+                if len(level_tasks) == 1:
+                    # 如果只有一个任务，直接执行
+                    task_id = level_tasks[0]
                     try:
-                        task_result = task.execute_with_retry(upstream_results)
+                        task_id, task_result = execute_single_task(task_id)
                         results[task_id] = task_result
                         completed_tasks.append(task_id)
-                        duration = time.time() - task_start_time
-                        logger.info(f"任务 {task_id} 执行成功，耗时 {duration:.2f} 秒")
                     except Exception as e:
-                        duration = time.time() - task_start_time
                         error_message = str(e)
                         failed_task_id = task_id
-                        logger.error(f"任务 {task_id} 执行失败，耗时 {duration:.2f} 秒: {error_message}")
                         
                         # 如果设置了快速失败，则立即中断整个工作流
                         if self.fail_fast:
                             raise
+                else:
+                    # 多个任务时使用线程池并行执行
+                    with ThreadPoolExecutor(max_workers=min(len(level_tasks), self.max_parallel_tasks)) as executor:
+                        # 提交所有任务
+                        future_to_task = {executor.submit(execute_single_task, task_id): task_id for task_id in level_tasks}
+                        
+                        # 收集结果
+                        for future in as_completed(future_to_task):
+                            task_id = future_to_task[future]
+                            try:
+                                task_id, task_result = future.result()
+                                results[task_id] = task_result
+                                completed_tasks.append(task_id)
+                            except Exception as e:
+                                error_message = str(e)
+                                failed_task_id = task_id
+                                logger.error(f"任务 {task_id} 并行执行失败: {str(e)}")
+                                
+                                # 如果设置了快速失败，则立即中断整个工作流
+                                if self.fail_fast:
+                                    raise
             
             status = "SUCCESS"
             
@@ -624,7 +687,8 @@ class Workflow:
                 "backfill_date": backfill_date,
                 "completed_tasks": completed_tasks,
                 "failed_task_id": failed_task_id,
-                "error_message": error_message
+                "error_message": error_message,
+                "max_parallel_tasks": self.max_parallel_tasks
             }
             self.execution_history.append(execution_record)
             

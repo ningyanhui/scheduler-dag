@@ -1,0 +1,124 @@
+{
+  "name": "并行工作流示例",
+  "description": "展示并行执行功能的工作流示例，包含多个层级的任务",
+  "max_parallel_tasks": 5,
+  "params": {
+    "day_id": "${yyyy-MM-dd}",
+    "env": "test"
+  },
+  "tasks": [
+    {
+      "task_id": "data_validation",
+      "type": "shell",
+      "command": "echo 'Validating data for ${day_id} in ${env} environment'",
+      "params": {
+        "day_id": "${day_id}",
+        "env": "${env}"
+      }
+    },
+    {
+      "task_id": "extract_user_data",
+      "type": "shell",
+      "command": "echo 'Extracting user data for ${day_id}' & timeout /t 2 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "extract_order_data",
+      "type": "shell",
+      "command": "echo 'Extracting order data for ${day_id}' & timeout /t 3 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "extract_product_data",
+      "type": "shell",
+      "command": "echo 'Extracting product data for ${day_id}' & timeout /t 1 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "transform_user_data",
+      "type": "shell",
+      "command": "echo 'Transforming user data for ${day_id}' & timeout /t 2 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "transform_order_data",
+      "type": "shell",
+      "command": "echo 'Transforming order data for ${day_id}' & timeout /t 2 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "transform_product_data",
+      "type": "shell",
+      "command": "echo 'Transforming product data for ${day_id}' & timeout /t 1 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "load_data_warehouse",
+      "type": "shell",
+      "command": "echo 'Loading all transformed data to warehouse for ${day_id}' & timeout /t 2 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "generate_reports",
+      "type": "shell",
+      "command": "echo 'Generating reports for ${day_id}' & timeout /t 1 /nobreak >nul 2>&1",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    },
+    {
+      "task_id": "send_notifications",
+      "type": "shell",
+      "command": "echo 'Sending completion notifications for ${day_id}'",
+      "params": {
+        "day_id": "${day_id}"
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "from": "data_validation",
+      "to": "extract_user_data,extract_order_data,extract_product_data"
+    },
+    {
+      "from": "extract_user_data",
+      "to": "transform_user_data"
+    },
+    {
+      "from": "extract_order_data",
+      "to": "transform_order_data"
+    },
+    {
+      "from": "extract_product_data",
+      "to": "transform_product_data"
+    },
+    {
+      "from": "transform_user_data,transform_order_data,transform_product_data",
+      "to": "load_data_warehouse"
+    },
+    {
+      "from": "load_data_warehouse",
+      "to": "generate_reports,send_notifications"
+    }
+  ],
+  "alert": {
+    "type": "feishu",
+    "webhook_url": "",
+    "at_all": false,
+    "fail_fast": true
+  }
+} 

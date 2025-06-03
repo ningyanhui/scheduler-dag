@@ -17,6 +17,7 @@
 - v1.1 (2024-07-15): 添加PythonTask的custom_command参数支持
 - v1.2 (2024-07-26): 添加实时日志输出功能
 - v1.3 (2024-08-01): 添加任务重试功能，默认重试三次
+- v1.4 (2024-12-19): 优化日志级别显示，区分正常输出和错误输出
 """
 
 import os
@@ -92,10 +93,12 @@ def stream_output(process, task_id):
             pipe_name, line = output_queue.get(timeout=0.1)
             if pipe_name == "stdout":
                 stdout_lines.append(line)
-                print(f"[{task_id}] {line}")
+                # 标准输出使用INFO级别
+                logger.info(f"[{task_id}] {line}")
             else:  # stderr
                 stderr_lines.append(line)
-                print(f"[{task_id}][ERROR] {line}", file=sys.stderr)
+                # stderr输出使用WARNING级别，不再使用ERROR
+                logger.warning(f"[{task_id}][STDERR] {line}")
             output_queue.task_done()
         except queue.Empty:
             # 队列为空，检查进程是否结束

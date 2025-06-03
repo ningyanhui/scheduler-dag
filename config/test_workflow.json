@@ -1,0 +1,40 @@
+{
+  "name": "工作流测试",
+  "description": "工作流测试",
+  "max_parallel_tasks": 3,
+  "params": {
+    "day_id": "${yyyy-MM-dd-1}"
+  },
+  "tasks": [
+    {
+      "task_id": "shell test",
+      "type": "shell",
+      "command": "echo 'Hello ${day_id} ${param1}'",
+      "params": {
+        "day_id": "${day_id}",
+        "param1": "test workflow"
+      }
+    },
+    {
+      "task_id": "python test",
+      "type": "python",
+      "script_path": "./tests/test_python_task.py",
+      "params": {
+        "task_name": "test workflow",
+        "day_id": "${day_id}"
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "from": "shell test",
+      "to": "python test"
+    }
+  ],
+  "alert": {
+    "type": "feishu",
+    "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/9f6ec07e-b53c-469e-b5ea-6df712daeaca",
+    "at_all": true,
+    "fail_fast": true
+  }
+}

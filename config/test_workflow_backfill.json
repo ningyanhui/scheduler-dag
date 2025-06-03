@@ -1,0 +1,10 @@
+{
+    "start_date": "2025-04-01",
+    "end_date": "2025-04-05",
+    "date_granularity": "day",
+    "date_param_names": ["day_id"],
+    "date_param_formats": {
+        "day_id": "%Y-%m-%d"
+    },
+    "dry_run": false
+}

@@ -47,7 +47,8 @@ class WorkflowConfig:
         params: Optional[Dict[str, Any]] = None,
         tasks: Optional[List[Dict[str, Any]]] = None,
         dependencies: Optional[List[Dict[str, str]]] = None,
-        alert: Optional[Dict[str, Any]] = None
+        alert: Optional[Dict[str, Any]] = None,
+        max_parallel_tasks: int = 3
     ):
         """
         初始化工作流配置
@@ -59,6 +60,7 @@ class WorkflowConfig:
             tasks: 任务配置列表
             dependencies: 任务依赖关系列表
             alert: 告警配置
+            max_parallel_tasks: 最大并行任务数，默认为3
         """
         self.name = name
         self.description = description
@@ -66,6 +68,7 @@ class WorkflowConfig:
         self.tasks = tasks or []
         self.dependencies = dependencies or []
         self.alert = alert or {}
+        self.max_parallel_tasks = max_parallel_tasks
         
     @classmethod
     def from_json(cls, json_file: str) -> 'WorkflowConfig':
@@ -95,7 +98,8 @@ class WorkflowConfig:
                 params=config_data.get('params', {}),
                 tasks=config_data.get('tasks', []),
                 dependencies=config_data.get('dependencies', []),
-                alert=config_data.get('alert', {})
+                alert=config_data.get('alert', {}),
+                max_parallel_tasks=config_data.get('max_parallel_tasks', 3)
             )
         except json.JSONDecodeError as e:
             raise ValueError(f"JSON格式错误: {str(e)}")
@@ -115,7 +119,8 @@ class WorkflowConfig:
         # 创建工作流
         workflow = Workflow(
             name=self.name,
-            description=self.description
+            description=self.description,
+            max_parallel_tasks=self.max_parallel_tasks
         )
         
         # 设置参数
@@ -280,7 +285,8 @@ def load_workflow_from_config(config_data: Union[Dict[str, Any], str]) -> Workfl
             params=config_data.get('params', {}),
             tasks=config_data.get('tasks', []),
             dependencies=config_data.get('dependencies', []),
-            alert=config_data.get('alert', {})
+            alert=config_data.get('alert', {}),
+            max_parallel_tasks=config_data.get('max_parallel_tasks', 3)
         )
     else:
         raise ValueError("无效的配置数据类型，必须是字典或文件路径")
